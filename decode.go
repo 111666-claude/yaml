@@ -59,6 +59,12 @@ func newParserFromReader(r io.Reader) *parser {
 	return &p
 }
 
+// setMaxDocumentBytes installs the per-document encoded byte budget on the
+// underlying libyaml-compatible parser. A non-positive value disables it.
+func (p *parser) setMaxDocumentBytes(maxBytes int64) {
+	p.parser.max_doc_bytes = maxBytes
+}
+
 func (p *parser) init() {
 	if p.doneInit {
 		return

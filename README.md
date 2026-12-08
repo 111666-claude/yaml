@@ -61,6 +61,36 @@ If opened in a browser, the import path itself leads to the API documentation:
 
   - [https://gopkg.in/yaml.v3](https://gopkg.in/yaml.v3)
 
+Per-document input size limits
+------------------------------
+
+By default the decoder imposes no byte budget on input documents (the
+existing nesting-depth and aliasing protections still apply). An optional
+per-document limit on the number of encoded input bytes can be configured:
+
+```Go
+// Streaming decoder: every Decode call gets an independent budget, and
+// parser lookahead into a following document is not charged to the current
+// document.
+dec := yaml.NewDecoderWithLimit(r, 8*1024)
+var v interface{}
+if err := dec.Decode(&v); err != nil {
+    // err wraps yaml.ErrDocumentTooLarge once a document exceeds 8 KiB.
+}
+
+// The same configuration is available as a setter or option:
+dec := yaml.NewDecoder(r)
+dec.SetMaxDocumentBytes(8 * 1024) // int64 variant; SetMaxBytes takes int
+dec := yaml.NewDecoder(r, yaml.WithMaxBytes(8*1024))
+
+// One-shot entry point for a complete byte slice:
+var out map[string]interface{}
+err := yaml.UnmarshalWithLimit(data, &out, 8*1024)
+```
+
+A limit of zero or a negative value disables the limit, so the default
+`yaml.Unmarshal` and `yaml.NewDecoder` behavior is unchanged.
+
 API stability
 -------------
 

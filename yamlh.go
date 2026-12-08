@@ -594,6 +594,16 @@ type yaml_parser_t struct {
 	offset int         // The offset of the current position (in bytes).
 	mark   yaml_mark_t // The mark of the current position.
 
+	// Per-document encoded input byte budget. max_doc_bytes is the
+	// maximum number of encoded bytes allowed for one YAML document;
+	// a zero value disables the limit. doc_bytes counts the encoded
+	// bytes consumed by the scanner for the document currently being
+	// scanned. It is reset whenever a document-start indicator ("---")
+	// is scanned, so lookahead into a following document is never
+	// charged to the document currently being delivered.
+	max_doc_bytes int64
+	doc_bytes     int64
+
 	// Comments
 
 	head_comment []byte // The current head comments

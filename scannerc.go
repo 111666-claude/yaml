@@ -514,10 +514,12 @@ func skip(parser *yaml_parser_t) {
 	if !is_blank(parser.buffer, parser.buffer_pos) {
 		parser.newlines = 0
 	}
+	w := width(parser.buffer[parser.buffer_pos])
 	parser.mark.index++
 	parser.mark.column++
 	parser.unread--
-	parser.buffer_pos += width(parser.buffer[parser.buffer_pos])
+	parser.buffer_pos += w
+	parser.countDocBytes(w)
 }
 
 func skip_line(parser *yaml_parser_t) {
@@ -528,13 +530,16 @@ func skip_line(parser *yaml_parser_t) {
 		parser.unread -= 2
 		parser.buffer_pos += 2
 		parser.newlines++
+		parser.countDocBytes(2)
 	} else if is_break(parser.buffer, parser.buffer_pos) {
+		w := width(parser.buffer[parser.buffer_pos])
 		parser.mark.index++
 		parser.mark.column = 0
 		parser.mark.line++
 		parser.unread--
-		parser.buffer_pos += width(parser.buffer[parser.buffer_pos])
+		parser.buffer_pos += w
 		parser.newlines++
+		parser.countDocBytes(w)
 	}
 }
 
@@ -561,6 +566,7 @@ func read(parser *yaml_parser_t, s []byte) []byte {
 	parser.mark.index++
 	parser.mark.column++
 	parser.unread--
+	parser.countDocBytes(w)
 	return s
 }
 
@@ -575,18 +581,22 @@ func read_line(parser *yaml_parser_t, s []byte) []byte {
 		parser.buffer_pos += 2
 		parser.mark.index++
 		parser.unread--
+		parser.countDocBytes(2)
 	case buf[pos] == '\r' || buf[pos] == '\n':
 		// CR|LF . LF
 		s = append(s, '\n')
 		parser.buffer_pos += 1
+		parser.countDocBytes(1)
 	case buf[pos] == '\xC2' && buf[pos+1] == '\x85':
 		// NEL . LF
 		s = append(s, '\n')
 		parser.buffer_pos += 2
+		parser.countDocBytes(2)
 	case buf[pos] == '\xE2' && buf[pos+1] == '\x80' && (buf[pos+2] == '\xA8' || buf[pos+2] == '\xA9'):
 		// LS|PS . LS|PS
 		s = append(s, buf[parser.buffer_pos:pos+3]...)
 		parser.buffer_pos += 3
+		parser.countDocBytes(3)
 	default:
 		return s
 	}
@@ -1178,6 +1188,17 @@ func yaml_parser_fetch_document_indicator(parser *yaml_parser_t, typ yaml_token_
 
 	// Consume the token.
 	start_mark := parser.mark
+
+	// A document-start indicator ("---") opens the next document, so
+	// its byte budget is reset before the indicator bytes are consumed;
+	// the indicator itself is part of the new document's encoded size.
+	// A document-end indicator ("...") closes the current document and
+	// must not reset the counter. This also keeps parser lookahead that
+	// scans a following document ahead of the Decode boundary from
+	// charging its bytes to the document being delivered.
+	if typ == yaml_DOCUMENT_START_TOKEN {
+		parser.doc_bytes = 0
+	}
 
 	skip(parser)
 	skip(parser)
