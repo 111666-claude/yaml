@@ -54,6 +54,43 @@ API stability
 
 The package API for yaml v3 will remain stable as described in [gopkg.in](https://gopkg.in).
 
+Optional per-document alias limits
+----------------------------------
+
+By default the decoder keeps the historical protections (maximum nesting
+depth, excessive-aliasing heuristics, and cycle detection) and imposes no
+explicit alias budget. A document that is small in bytes may still expand
+into a huge object graph through aliases and `<<` merge keys, so callers
+that decode untrusted YAML may install an explicit per-document limit on
+alias dereferences:
+
+```Go
+// Streaming decoder: each document gets a fresh budget.
+dec := yaml.NewDecoderWithAliasLimit(r, 100)
+var v interface{}
+if err := dec.Decode(&v); err != nil && errors.Is(err, yaml.ErrAliasLimitExceeded) {
+    // The document dereferenced more than 100 aliases.
+}
+
+// The same configuration is available as a setter:
+dec.SetAliasLimit(100)
+
+// ... or as an option:
+optDec := yaml.NewDecoder(r, yaml.WithAliasLimit(100))
+
+// One-shot entry point for a complete byte slice:
+err := yaml.UnmarshalWithAliasLimit(data, &out, 100)
+```
+
+The budget counts every alias dereference in a document: plain aliases,
+aliases nested inside aliased values, and aliases referenced by `<<` merge
+keys. A document that dereferences exactly the configured number of aliases
+is accepted, and the next dereference fails with an error wrapping
+`yaml.ErrAliasLimitExceeded`. Each document in a stream gets an independent
+budget, and a `Decoder` remains usable for later documents after one is
+rejected. A limit of zero or less disables the explicit limit, so the
+default behavior of `Unmarshal` and `NewDecoder` is unchanged.
+
 
 License
 -------
