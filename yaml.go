@@ -93,22 +93,88 @@ func Unmarshal(in []byte, out interface{}) (err error) {
 type Decoder struct {
 	parser      *parser
 	knownFields bool
+	atomic      bool
 }
+
+// DecoderOption configures a Decoder created with NewDecoder.
+type DecoderOption func(*Decoder)
 
 // NewDecoder returns a new decoder that reads from r.
 //
 // The decoder introduces its own buffering and may read
 // data from r beyond the YAML values requested.
-func NewDecoder(r io.Reader) *Decoder {
-	return &Decoder{
+//
+// Optional DecoderOption values configure the decoder; for example
+// WithAtomic enables all-or-nothing commits for every document decoded by
+// the returned Decoder. The NewDecoder(r) form remains fully compatible and
+// keeps the historical partial-update behavior.
+func NewDecoder(r io.Reader, options ...DecoderOption) *Decoder {
+	dec := &Decoder{
 		parser: newParserFromReader(r),
 	}
+	for _, option := range options {
+		if option != nil {
+			option(dec)
+		}
+	}
+	return dec
+}
+
+// NewDecoderWithOptions returns a new decoder that reads from r and applies
+// the given options. It is equivalent to passing the options to NewDecoder.
+func NewDecoderWithOptions(r io.Reader, options ...DecoderOption) *Decoder {
+	return NewDecoder(r, options...)
+}
+
+// NewAtomicDecoder returns a Decoder with atomic per-document commit
+// semantics enabled, equivalent to NewDecoder(r, WithAtomic()).
+func NewAtomicDecoder(r io.Reader) *Decoder {
+	return NewDecoder(r, WithAtomic())
+}
+
+// NewDecoderWithAtomic returns a Decoder with atomic per-document commit
+// semantics enabled. It is an alias for NewAtomicDecoder.
+func NewDecoderWithAtomic(r io.Reader) *Decoder {
+	return NewAtomicDecoder(r)
+}
+
+// WithAtomic is a DecoderOption that enables atomic decoding: a document is
+// committed into the Decode target only after the whole document parses and
+// decodes without errors. See Decoder.Atomic for the semantics.
+func WithAtomic() DecoderOption {
+	return func(dec *Decoder) {
+		dec.atomic = true
+	}
+}
+
+// Atomic is an alias for WithAtomic, usable as a NewDecoder option.
+func Atomic() DecoderOption {
+	return WithAtomic()
 }
 
 // KnownFields ensures that the keys in decoded mappings to
 // exist as fields in the struct being decoded into.
 func (dec *Decoder) KnownFields(enable bool) {
 	dec.knownFields = enable
+}
+
+// Atomic enables or disables atomic per-document commits.
+//
+// When enabled, each Decode call stages the document into a deep copy of the
+// current target and replaces the target only when the entire document has
+// been parsed, resolved (including aliases and merge keys) and decoded without
+// type errors. If a document fails, the target keeps its previous contents,
+// including nested maps, slices and pointers; the Decoder stream itself stays
+// usable and the following document can be decoded. When disabled (the
+// default), Decode keeps the historical behavior of updating the target
+// partially while collecting type errors.
+func (dec *Decoder) Atomic(enable bool) {
+	dec.atomic = enable
+}
+
+// SetAtomic is an alias for Atomic.
+func (dec *Decoder) SetAtomic(enable bool) {
+	dec.atomic = enable
 }
 
 // Decode reads the next YAML-encoded value from its input
@@ -127,6 +193,14 @@ func (dec *Decoder) Decode(v interface{}) (err error) {
 	out := reflect.ValueOf(v)
 	if out.Kind() == reflect.Ptr && !out.IsNil() {
 		out = out.Elem()
+	}
+	if dec.atomic {
+		// Atomic commit boundary: decode into a deep copy of the current
+		// target and commit only if the whole document succeeds. Any panic
+		// raised by the decoder (parse-adjacent fatal failures such as a bad
+		// merge or an alias cycle) is recovered by handleErr and leaves the
+		// original target untouched.
+		return d.decodeAtomic(node, out)
 	}
 	d.unmarshal(node, out)
 	if len(d.terrors) > 0 {
