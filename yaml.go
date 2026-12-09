@@ -86,23 +86,34 @@ type Marshaler interface {
 // supported tag options.
 //
 func Unmarshal(in []byte, out interface{}) (err error) {
-	return unmarshal(in, out, false)
+	return unmarshal(in, out, false, 0)
 }
 
 // A Decoder reads and decodes YAML values from an input stream.
 type Decoder struct {
 	parser      *parser
 	knownFields bool
+	maxAliases  int
 }
 
 // NewDecoder returns a new decoder that reads from r.
 //
 // The decoder introduces its own buffering and may read
 // data from r beyond the YAML values requested.
-func NewDecoder(r io.Reader) *Decoder {
-	return &Decoder{
+//
+// Optional DecoderOption values may be provided to configure the decoder;
+// for example, WithAliasLimit installs an explicit per-document alias
+// dereference budget. With no options the behavior is unchanged.
+func NewDecoder(r io.Reader, options ...DecoderOption) *Decoder {
+	dec := &Decoder{
 		parser: newParserFromReader(r),
 	}
+	for _, option := range options {
+		if option != nil {
+			option(dec)
+		}
+	}
+	return dec
 }
 
 // KnownFields ensures that the keys in decoded mappings to
@@ -119,6 +130,7 @@ func (dec *Decoder) KnownFields(enable bool) {
 func (dec *Decoder) Decode(v interface{}) (err error) {
 	d := newDecoder()
 	d.knownFields = dec.knownFields
+	d.maxAliases = dec.maxAliases
 	defer handleErr(&err)
 	node := dec.parser.parse()
 	if node == nil {
@@ -153,9 +165,10 @@ func (n *Node) Decode(v interface{}) (err error) {
 	return nil
 }
 
-func unmarshal(in []byte, out interface{}, strict bool) (err error) {
+func unmarshal(in []byte, out interface{}, strict bool, maxAliases int) (err error) {
 	defer handleErr(&err)
 	d := newDecoder()
+	d.maxAliases = maxAliases
 	p := newParser(in)
 	defer p.destroy()
 	node := p.parse()

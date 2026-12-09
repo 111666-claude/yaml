@@ -324,6 +324,17 @@ type decoder struct {
 	aliasCount  int
 	aliasDepth  int
 
+	// maxAliases is the optional per-document limit on alias dereferences
+	// (including aliases nested in aliased values and aliases referenced by
+	// "<<" merge keys). Zero or a negative value disables the explicit limit
+	// and leaves the historical ratio-based protection as the only guard.
+	maxAliases int
+
+	// aliasRefs counts alias dereferences performed while decoding the
+	// document. The decoder is created per document, so the budget naturally
+	// resets for every Decode call.
+	aliasRefs int
+
 	mergedFields map[interface{}]bool
 }
 
@@ -534,6 +545,10 @@ func (d *decoder) alias(n *Node, out reflect.Value) (good bool) {
 	if d.aliases[n] {
 		// TODO this could actually be allowed in some circumstances.
 		failf("anchor '%s' value contains itself", n.Value)
+	}
+	d.aliasRefs++
+	if d.maxAliases > 0 && d.aliasRefs > d.maxAliases {
+		failf("%w: document dereferences more than %d aliases", ErrAliasLimitExceeded, d.maxAliases)
 	}
 	d.aliases[n] = true
 	d.aliasDepth++
