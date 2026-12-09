@@ -54,6 +54,65 @@ API stability
 
 The package API for yaml v3 will remain stable as described in [gopkg.in](https://gopkg.in).
 
+Atomic decoding
+---------------
+
+By default, `Unmarshal` and `Decoder.Decode` decode directly into the target
+value. If a later part of a document fails type conversion, decoding keeps
+going and returns a `*TypeError`, while fields decoded earlier have already
+overwritten the target (the historical partial-update behavior). That is
+usually harmless for a fresh value, but it can lose the previous
+configuration when YAML is hot-reloaded into an existing struct.
+
+The package provides an explicit opt-in atomic mode. In atomic mode a
+document is decoded into a deep copy of the current target and the result is
+committed only after the whole document has parsed, resolved (including
+aliases and `<<` merge keys) and decoded without errors. On failure the
+original target — including every nested map, slice, pointer and scalar — is
+left unchanged, and the returned error is the same `*TypeError` (or
+parser/decoder error) the non-atomic path would return.
+
+One-shot entry point:
+
+```Go
+var cfg Config // A=9, B=[8]
+
+// Fails on "b: [2, bad]"; cfg stays A=9, B=[8].
+err := yaml.UnmarshalAtomic(data, &cfg)
+if err != nil {
+    // handle the rejected document; cfg is still the previous configuration
+}
+
+// A successful document is merged into the previous state with the usual
+// sparse-field rules: keys absent from the YAML keep their values.
+err = yaml.UnmarshalAtomic(goodData, &cfg)
+```
+
+Streaming decoder, with a per-document commit boundary:
+
+```Go
+dec := yaml.NewDecoder(r)
+dec.Atomic(true) // or: dec := yaml.NewDecoder(r, yaml.WithAtomic())
+for {
+    err := dec.Decode(&cfg)
+    if err == io.EOF {
+        break
+    }
+    if err != nil {
+        // This document was rejected and cfg was not modified; the decoder
+        // can still decode the next document in the stream.
+        continue
+    }
+}
+```
+
+The same mode is available through `yaml.NewAtomicDecoder(r)`,
+`yaml.NewDecoderWithAtomic(r)`, the `dec.SetAtomic(bool)` setter, and
+`yaml.UnmarshalWithOptions(data, &cfg, yaml.AtomicDecode())` (as well as
+`yaml.UnmarshalWithAtomic(data, &cfg)`). The default `Unmarshal` and
+`NewDecoder` behavior, error messages and partial-update semantics are
+unchanged when atomic mode is not enabled.
+
 
 License
 -------
